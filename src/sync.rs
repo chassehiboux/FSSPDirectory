@@ -169,6 +169,7 @@ pub fn update(
     id: u64,
     progress: impl Fn(&str, f64),
     loaded: impl Fn(u64, Vec<Row>),
+    available: impl Fn(Value),
 ) -> Result<String> {
     let agent = ureq::AgentBuilder::new()
         .user_agent("FSSPDirectory")
@@ -224,21 +225,32 @@ pub fn update(
         msg = "Справочник обновлён".into();
     }
     if let Some((_, r)) = app.filter(|(v, _)| Some(*v) > version(env!("CARGO_PKG_VERSION"))) {
-        let bytes = download(&agent, &r, "FSSPDirectory.exe", &|p| {
-            progress("Обновляем приложение", p)
-        })?;
-        let exe = std::env::current_exe()?;
-        let old = exe.with_extension("exe.previous");
-        let new = exe.with_extension("exe.next");
-        save(&new, &bytes)?;
-        fs::rename(&exe, &old)?;
-        if let Err(e) = fs::rename(new, &exe) {
-            fs::rename(old, exe)?;
-            return Err(e.into());
-        }
-        msg = "Приложение обновлено. Перезапустите его".into();
+        available(r);
     }
     Ok(msg)
+}
+
+pub fn install(r: Value, progress: impl Fn(f64)) -> Result<()> {
+    let agent = ureq::AgentBuilder::new()
+        .user_agent("FSSPDirectory")
+        .timeout(Duration::from_secs(180))
+        .build();
+    let bytes = download(&agent, &r, "FSSPDirectory.exe", &progress)?;
+    let exe = std::env::current_exe()?;
+    let old = exe.with_extension("exe.previous");
+    let new = exe.with_extension("exe.next");
+    save(&new, &bytes)?;
+    fs::rename(&exe, &old)?;
+    if let Err(e) = fs::rename(&new, &exe) {
+        fs::rename(&old, &exe)?;
+        return Err(e.into());
+    }
+    if let Err(e) = Command::new(&exe).spawn() {
+        fs::rename(&exe, &new)?;
+        fs::rename(old, exe)?;
+        return Err(e.into());
+    }
+    std::process::exit(0)
 }
 #[test]
 fn archive() {

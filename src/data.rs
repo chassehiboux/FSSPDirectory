@@ -343,7 +343,7 @@ pub fn search(rows: &[Row], region: &str, q: &str) -> Vec<usize> {
         None
     };
     let phrase = words.join(" ");
-    let mut groups: [Vec<usize>; 8] = Default::default();
+    let mut groups: [Vec<usize>; 16] = Default::default();
     for (i, r) in rows.iter().enumerate() {
         if !region.is_empty() && r.region != region {
             continue;
@@ -353,7 +353,9 @@ pub fn search(rows: &[Row], region: &str, q: &str) -> Vec<usize> {
                 r.key.split_whitespace().any(|x| x == n) || matches_house(&r.house, n)
             })
         {
-            let group = 2 * rank(r, &phrase, &words) + usize::from(!r.order);
+            let group = 8 * usize::from(r.osp.is_empty())
+                + 2 * rank(r, &phrase, &words)
+                + usize::from(!r.order);
             groups[group].push(i);
         }
     }
@@ -380,6 +382,12 @@ fn relevance() {
         row.init();
         row
     };
+    let mut known = make("Тюмень", "Сургутская", false);
+    known.osp = "ОСП".into();
+    assert_eq!(
+        search(&[make("Сургут", "", false), known], "", "Сургут"),
+        [1, 0]
+    );
     let rows = [
         make("г Тюмень", "ул Сургутская", false),
         make("г Сургут", "", false),

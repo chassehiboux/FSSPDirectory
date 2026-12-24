@@ -6,3 +6,7 @@
 *.json
 *.csv
 *.log
+!assets/index.json
+!assets/pdf.min.mjs.gz
+!assets/pdf.worker.min.mjs.gz
+*.WebView2/

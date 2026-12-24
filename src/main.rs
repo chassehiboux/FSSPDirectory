@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod data;
+mod proof;
 mod sync;
 use cpui::{App, Bitmap, FileDialog, IconName, Options, Ui};
 use data::Row;
@@ -15,6 +16,7 @@ enum Event {
     Progress(String, f64),
     Done(String),
     Auth(bool),
+    Available(serde_json::Value),
 }
 use cpui::Appearance;
 fn table_line(ui: &mut Ui<'_>, cells: [&str; 7], widths: [f32; 7], header: bool) {
@@ -54,6 +56,7 @@ struct Directory {
     status: String,
     progress: Option<f64>,
     pending: Option<Vec<Row>>,
+    upgrade: Option<serde_json::Value>,
     last: Instant,
 }
 fn regions(rows: &[Row]) -> Vec<(String, String)> {
@@ -83,6 +86,7 @@ impl Directory {
             status: String::new(),
             progress: None,
             pending: None,
+            upgrade: None,
             last: Instant::now(),
         };
         d.refresh();
@@ -101,6 +105,17 @@ impl Directory {
             let message = f(tx.clone()).unwrap_or_else(|e| format!("Ошибка — {e}"));
             let _ = tx.send(Event::Done(message));
         });
+    }
+    fn upgrade_now(&mut self) {
+        if let Some(release) = self.upgrade.clone() {
+            self.job("Обновляем приложение…", move |tx| {
+                sync::install(release, |p| {
+                    tx.send(Event::Progress("Обновляем приложение…".into(), p))
+                        .ok();
+                })?;
+                Ok(String::new())
+            });
+        }
     }
     fn refresh(&mut self) {
         self.last = Instant::now();
@@ -123,6 +138,9 @@ impl Directory {
                 },
                 |n, r| {
                     tx.send(Event::Loaded(n, r)).ok();
+                },
+                |r| {
+                    tx.send(Event::Available(r)).ok();
                 },
             )
             .unwrap_or_else(|e| format!("Не удалось проверить обновления — {e}")))
@@ -151,6 +169,12 @@ impl App for Directory {
                     self.progress = Some(p);
                 }
                 Event::Preview(rows) => self.pending = Some(rows),
+                Event::Available(r) => {
+                    if self.upgrade.as_ref().map(|old| &old["tag_name"]) != Some(&r["tag_name"]) {
+                        self.upgrade = Some(r);
+                        ui.open_dialog("upgrade");
+                    }
+                }
                 Event::Auth(b) => self.admin = b,
                 Event::Done(s) => {
                     self.busy = false;
@@ -176,6 +200,33 @@ impl App for Directory {
             }
         }
         ui.request_repaint_after(Duration::from_millis(if self.busy { 120 } else { 1500 }));
+        ui.dialog("upgrade")
+            .title("Доступно обновление")
+            .children(|ui| {
+                if let Some(r) = &self.upgrade {
+                    ui.text(r["name"].as_str().unwrap_or("Новая версия справочника"))
+                        .font_semibold();
+                    ui.scroll().w_fill().h(160).children(|ui| {
+                        ui.text(
+                            r["body"]
+                                .as_str()
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or("Описание изменений отсутствует"),
+                        )
+                        .w_fill();
+                    });
+                    ui.row().gap(8).children(|ui| {
+                        if ui.button("Обновить и перезагрузить").primary().clicked()
+                        {
+                            ui.close_dialog("upgrade");
+                            self.upgrade_now();
+                        }
+                        if ui.button("Пропустить").clicked() {
+                            ui.close_dialog("upgrade");
+                        }
+                    });
+                }
+            });
         let t = ui.theme();
         let stripe = t.background.mix(t.foreground, 0.035);
         let tint = t.background.mix(t.accent, 0.12);
@@ -192,7 +243,9 @@ impl App for Directory {
      ui.set_appearance(if dark {Appearance::Dark}else{Appearance::Light});
  }
  if !self.busy&&self.pending.is_none(){
- if ui.button("Обновить").clicked(){self.refresh()}
+ if self.upgrade.is_some(){
+     if ui.button("Перезапустить для обновления").primary().clicked(){self.upgrade_now()}
+ }else if ui.button("Обновить").clicked(){self.refresh()}
  if self.admin&&ui.button("Импорт Excel").primary().clicked(){ui.show_file_dialog("import",FileDialog::open_file().filter("Книга Excel",&["xlsx"]));}
  }
  });
@@ -214,10 +267,11 @@ impl App for Directory {
  ui.select(&mut self.region,&self.regions).w(255);
  });
  if old.0!=self.query||old.1!=self.region{self.filter()}
- let available=ui.available_width()-112.;
+ let available=ui.available_width()-228.;
  let widths=[0.14,0.145,0.14,0.10,0.21,0.155,0.11].map(|f:f32|(available*f).floor());
  ui.row().w_fill().items_center().gap(12).px(14).py(10).bg(tint).children(|ui|{
  table_line(ui,["Субъект РФ","Населённый пункт","Улица","Дом","ОСП","Обслуживание","Источник"],widths,true);
+ ui.text("Проверка").font_semibold().text_sm().w(102);
  });
  if self.results.is_empty(){
  ui.column().fill().items_center().justify_center().gap(10).children(|ui|{
@@ -229,10 +283,11 @@ impl App for Directory {
  ui.list(self.results.len()).row_height(78).fill().show(|ui,i|{
  let index=self.results[i];let row=&self.rows[index];
  let bg=if self.selected==Some(index){tint}else if i%2==1{stripe}else{t.background};
- let (_,resp)=ui.row().fill().items_center().px(14).gap(12).bg(bg).hover(|s|s.bg(tint)).children_with_response(|ui|{
+ let (check,resp)=ui.row().fill().items_center().px(14).gap(12).bg(bg).hover(|s|s.bg(tint)).children_with_response(|ui|{
  table_line(ui,row.columns(),widths,false);
+ ui.button("Проверить").w(102).clicked()
  });
- if resp.clicked(){self.selected=if self.selected==Some(index){None}else{Some(index)}}
+ if check{if let Err(e)=proof::open(&self.rows,index){self.status=e.to_string()}}else if resp.clicked(){self.selected=if self.selected==Some(index){None}else{Some(index)}}
  });
  }
  if let Some(index)=self.selected{
@@ -256,7 +311,20 @@ impl App for Directory {
 }
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|s| s == "--check") {
+    let mode = args.next();
+    if mode.as_ref().is_some_and(|s| s == "--proof") {
+        let owner = args
+            .next()
+            .and_then(|v| v.to_str()?.parse().ok())
+            .unwrap_or_default();
+        if let Err(e) = proof::run(owner) {
+            proof::error(&format!(
+                "Не удалось открыть источник. Проверьте наличие Microsoft Edge WebView2. {e}"
+            ))
+        }
+        return;
+    }
+    if mode.is_some_and(|s| s == "--check") {
         if let (Some(p), Some(out)) = (args.next(), args.next()) {
             let report = data::read(std::path::Path::new(&p))
                 .map(|rows| {
