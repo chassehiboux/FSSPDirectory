@@ -16,6 +16,8 @@ pub struct Row {
     #[serde(skip)]
     pub key: String,
     #[serde(skip)]
+    pub(crate) city_end: usize,
+    #[serde(skip)]
     pub service: String,
 }
 pub const LABELS: [&str; 7] = [
@@ -86,7 +88,14 @@ impl Row {
         ]
     }
     pub fn init(&mut self) {
-        self.key = clean(&format!("{} {}", self.city, self.street));
+        self.key = clean(&self.city);
+        self.city_end = self.key.len();
+        if !self.street.is_empty() {
+            if self.city_end > 0 {
+                self.key.push(' ');
+            }
+            self.key.push_str(&clean(&self.street));
+        }
         self.service = self.city.clone();
         if !self.street.is_empty() {
             self.service.push_str(", ");
@@ -278,6 +287,48 @@ fn matches_house(text: &str, number: &str) -> bool {
     }
     false
 }
+fn rank(row: &Row, phrase: &str, words: &[&str]) -> usize {
+    let (city, street) = row.key.split_at(row.city_end);
+    let street = street.trim_start();
+    let name = [
+        "пр кт ",
+        "проспект ",
+        "пер ",
+        "переулок ",
+        "пл ",
+        "площадь ",
+        "б р ",
+        "шоссе ",
+        "проезд ",
+    ]
+    .iter()
+    .find_map(|prefix| street.strip_prefix(prefix))
+    .unwrap_or(street);
+    if phrase.is_empty()
+        || phrase == city
+        || phrase == street
+        || phrase == name
+        || phrase == row.key
+    {
+        return 0;
+    }
+    let mut worst = 1;
+    for word in words {
+        let mut best = 3;
+        for token in row.key.split([' ', '/']) {
+            if token == *word {
+                best = 1;
+                break;
+            }
+            if token.starts_with(word) {
+                best = 2;
+            }
+        }
+        worst = worst.max(best);
+    }
+    worst
+}
+
 pub fn search(rows: &[Row], region: &str, q: &str) -> Vec<usize> {
     let query = clean(q);
     let mut words: Vec<_> = query.split_whitespace().collect();
@@ -290,7 +341,8 @@ pub fn search(rows: &[Row], region: &str, q: &str) -> Vec<usize> {
     } else {
         None
     };
-    let mut result = vec![];
+    let phrase = words.join(" ");
+    let mut groups: [Vec<usize>; 8] = Default::default();
     for (i, r) in rows.iter().enumerate() {
         if !region.is_empty() && r.region != region {
             continue;
@@ -300,10 +352,11 @@ pub fn search(rows: &[Row], region: &str, q: &str) -> Vec<usize> {
                 r.key.split_whitespace().any(|x| x == n) || matches_house(&r.house, n)
             })
         {
-            result.push(i)
+            let group = 2 * rank(r, &phrase, &words) + usize::from(!r.order);
+            groups[group].push(i);
         }
     }
-    result
+    groups.into_iter().flatten().collect()
 }
 #[test]
 fn ranges() {
@@ -313,6 +366,32 @@ fn ranges() {
     assert!(matches_house("ДОМ стр2,стр4", "стр4"));
     assert!(matches_house("чётные с 56, нечётные с 43", "45"));
     assert!(!matches_house("чётные с 56, нечётные с 43", "44"));
+}
+#[test]
+fn relevance() {
+    let make = |city: &str, street: &str, order| {
+        let mut row = Row {
+            city: city.into(),
+            street: street.into(),
+            order,
+            ..Default::default()
+        };
+        row.init();
+        row
+    };
+    let rows = [
+        make("г Тюмень", "ул Сургутская", false),
+        make("г Сургут", "", false),
+        make("г Курган", "ул Серёжи Тюленина", true),
+        make("г Курган", "ул Ленина", false),
+        make("г Курган", "ул. Ленина", true),
+        make("г Тюмень", "пл имени Ленина", false),
+        make("г Тюмень", "ул Ленинара", false),
+    ];
+    assert_eq!(search(&rows, "", "Сургут"), [1, 0]);
+    assert_eq!(search(&rows, "", "Ленина"), [4, 3, 5, 6, 2]);
+    assert_eq!(search(&rows, "", "Курган Ленина"), [4, 3, 2]);
+    assert_eq!(search(&rows, "", ""), [2, 4, 0, 1, 3, 5, 6]);
 }
 #[test]
 fn lookup() {

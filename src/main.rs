@@ -18,13 +18,22 @@ enum Event {
 }
 use cpui::Appearance;
 fn table_line(ui: &mut Ui<'_>, cells: [&str; 7], widths: [f32; 7], header: bool) {
+    let dark = ui.theme().is_dark();
     for (i, label) in cells.iter().enumerate() {
         let cell = ui
             .text(label)
             .text_sm()
             .w(widths[i])
             .line_clamp(if header { 2 } else { 4 });
-        if header || i == 4 {
+        if !header && i == 6 {
+            let color = match (*label == "Приказ по Кургану", dark) {
+                (true, true) => 0x6ee7a4,
+                (true, false) => 0x08733e,
+                (false, true) => 0x80baff,
+                (false, false) => 0x1457bb,
+            };
+            cell.text_color(cpui::Color::hex(color)).font_semibold();
+        } else if header || i == 4 {
             cell.font_semibold();
         }
     }
