@@ -16,6 +16,20 @@ enum Event {
     Done(String),
     Auth(bool),
 }
+use cpui::Appearance;
+fn table_line(ui: &mut Ui<'_>, cells: [&str; 7], widths: [f32; 7], header: bool) {
+    for (i, label) in cells.iter().enumerate() {
+        let cell = ui
+            .text(label)
+            .text_sm()
+            .w(widths[i])
+            .line_clamp(if header { 2 } else { 4 });
+        if header || i == 4 {
+            cell.font_semibold();
+        }
+    }
+}
+
 struct Directory {
     rows: Vec<Row>,
     results: Vec<usize>,
@@ -160,6 +174,14 @@ impl App for Directory {
  ui.row().w_fill().items_center().gap(10).children(|ui|{
  ui.heading("Справочник ОСП");ui.text(&self.status).muted().text_sm().line_clamp(2).w_fill();
  if let Some(p)=self.progress{ui.progress(p).w(120);}
+ let mut dark=t.is_dark();
+ ui.segmented(&mut dark).aria_label("Тема").children(|group|{
+     group.item(false,"Светлая");
+     group.item(true,"Тёмная");
+ });
+ if dark!=t.is_dark(){
+     ui.set_appearance(if dark {Appearance::Dark}else{Appearance::Light});
+ }
  if !self.busy&&self.pending.is_none(){
  if ui.button("Обновить").clicked(){self.refresh()}
  if self.admin&&ui.button("Импорт Excel").primary().clicked(){ui.show_file_dialog("import",FileDialog::open_file().filter("Книга Excel",&["xlsx"]));}
@@ -183,11 +205,10 @@ impl App for Directory {
  ui.select(&mut self.region,&self.regions).w(255);
  });
  if old.0!=self.query||old.1!=self.region{self.filter()}
- let width=(ui.available_width()*0.32).round();
- ui.row().w_fill().gap(12).px(14).py(10).bg(tint).children(|ui|{
- ui.text("ОСП").font_semibold().w(width);
- ui.text("Обслуживание").font_semibold().w_fill();
- ui.text("Источник").font_semibold().w(160);
+ let available=ui.available_width()-112.;
+ let widths=[0.14,0.145,0.14,0.10,0.21,0.155,0.11].map(|f:f32|(available*f).floor());
+ ui.row().w_fill().items_center().gap(12).px(14).py(10).bg(tint).children(|ui|{
+ table_line(ui,["Субъект РФ","Населённый пункт","Улица","Дом","ОСП","Обслуживание","Источник"],widths,true);
  });
  if self.results.is_empty(){
  ui.column().fill().items_center().justify_center().gap(10).children(|ui|{
@@ -200,9 +221,7 @@ impl App for Directory {
  let index=self.results[i];let row=&self.rows[index];
  let bg=if self.selected==Some(index){tint}else if i%2==1{stripe}else{t.background};
  let (_,resp)=ui.row().fill().items_center().px(14).gap(12).bg(bg).hover(|s|s.bg(tint)).children_with_response(|ui|{
- ui.text(row.name()).font_semibold().w(width).line_clamp(3);
- ui.column().w_fill().gap(3).children(|ui|{ui.text(&row.service).w_fill().line_clamp(2);ui.text(&row.region).muted().text_sm().line_clamp(1);});
- ui.text(row.source()).text_sm().w(160);
+ table_line(ui,row.columns(),widths,false);
  });
  if resp.clicked(){self.selected=if self.selected==Some(index){None}else{Some(index)}}
  });
@@ -251,7 +270,8 @@ fn main() {
     let icon = Bitmap::from_rgba(48, 48, include_bytes!("../app.rgba").to_vec()).unwrap();
     let _ = cpui::run(
         Options::new("Справочник ОСП")
-            .size(1100, 700)
+            .appearance(Appearance::System)
+            .size(1340, 740)
             .min_size(860, 540)
             .icon(icon),
         Directory::start(),

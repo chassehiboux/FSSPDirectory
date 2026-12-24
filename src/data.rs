@@ -53,6 +53,38 @@ fn missing(s: &str) -> bool {
     matches!(s.trim(), "" | "-" | "—" | "–" | "Не найдено" | "Не найден")
 }
 impl Row {
+    pub fn columns(&self) -> [&str; 7] {
+        let street = if self.street.is_empty() {
+            "–"
+        } else {
+            &self.street
+        };
+        let house = if self.order || self.house.is_empty() {
+            "–"
+        } else {
+            &self.house
+        };
+        let coverage = if self.order {
+            self.house.as_str()
+        } else if self.osp.is_empty() {
+            "–"
+        } else if !self.house.is_empty() {
+            "Указанные дома"
+        } else if self.street.is_empty() {
+            "Весь населённый пункт"
+        } else {
+            "Вся улица"
+        };
+        [
+            &self.region,
+            &self.city,
+            street,
+            house,
+            self.name(),
+            coverage,
+            self.source(),
+        ]
+    }
     pub fn init(&mut self) {
         self.key = clean(&format!("{} {}", self.city, self.street));
         self.service = self.city.clone();
