@@ -1,0 +1,8 @@
+/target/
+*.xlsx
+*.exe
+*.gz
+.env
+*.json
+*.csv
+*.log
