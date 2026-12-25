@@ -18,8 +18,44 @@ use wry::{http::Response, WebViewBuilder};
 #[link(name = "user32")]
 extern "system" {
     fn GetActiveWindow() -> isize;
+    fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
+    fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
+    fn GetDpiForWindow(hwnd: isize) -> u32;
     fn MessageBoxW(owner: isize, text: *const u16, title: *const u16, flags: u32) -> i32;
 }
+#[repr(C)]
+#[derive(Default)]
+struct MonitorInfo {
+    size: u32,
+    screen: [i32; 4],
+    work: [i32; 4],
+    flags: u32,
+}
+
+fn fit_order_window(builder: WindowBuilder, owner: isize) -> WindowBuilder {
+    use tao::dpi::{PhysicalPosition, PhysicalSize};
+    let mut info = MonitorInfo {
+        size: std::mem::size_of::<MonitorInfo>() as u32,
+        ..Default::default()
+    };
+    let monitor = unsafe { MonitorFromWindow(owner, 2) };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return builder.with_inner_size(LogicalSize::new(610., 890.));
+    }
+    let [left, top, right, bottom] = info.work;
+    let scale = unsafe { GetDpiForWindow(owner) }.max(96) as f64 / 96.;
+    let height = ((bottom - top) as f64 - 70. * scale).max(1.);
+    let width = (((height - 132. * scale) * 595. / 842.) + 42. * scale)
+        .max(438. * scale)
+        .min(((right - left) as f64 - 32. * scale).max(1.));
+    builder
+        .with_inner_size(PhysicalSize::new(width as u32, height as u32))
+        .with_position(PhysicalPosition::new(
+            left + ((right - left - width as i32) / 2),
+            top + (12. * scale) as i32,
+        ))
+}
+
 pub fn error(msg: &str) {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
     unsafe {
@@ -88,6 +124,9 @@ pub fn run(owner: isize) -> Result<()> {
             "Проверка адреса · fssp.gov.ru"
         })
         .with_inner_size(LogicalSize::new(1020., 730.));
+    if value.is_object() {
+        window = fit_order_window(window, owner);
+    }
     if owner != 0 {
         window = window.with_owner_window(owner);
     }
